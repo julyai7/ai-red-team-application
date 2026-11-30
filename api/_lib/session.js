@@ -13,6 +13,8 @@ function cookieFlags() {
 }
 
 export async function startSession(res, applicationId, db = { query }) {
+  // Housekeeping: expired sessions are of no further use.
+  await db.query('delete from red_team.sessions where expires_at < now()');
   const token = newToken();
   await db.query(
     `insert into red_team.sessions (token_hash, application_id, expires_at)
@@ -50,4 +52,13 @@ export async function requireApplication(req) {
 
 export function requireDraft(app) {
   if (app.status !== 'draft') throw new HttpError(409, 'already_submitted');
+}
+
+// Inside a transaction: lock the application row and make sure it is still a draft.
+// /api/submit takes the same lock, so an edit can't slip in after a submit commits.
+export async function lockDraft(db, applicationId) {
+  const { rows } = await db.query('select * from red_team.applications where id = $1 for update', [applicationId]);
+  if (!rows[0]) throw new HttpError(401, 'no_session');
+  requireDraft(rows[0]);
+  return rows[0];
 }

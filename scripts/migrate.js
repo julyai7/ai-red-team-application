@@ -2,6 +2,7 @@
 //   DATABASE_URL=postgres://... npm run db:migrate
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
+import { sslConfig } from '../api/_lib/db.js';
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -11,7 +12,7 @@ if (!url) {
 const sql = await readFile(new URL('../db/schema.sql', import.meta.url), 'utf8');
 const client = new pg.Client({
   connectionString: url,
-  ssl: process.env.DATABASE_SSL === 'disable' ? false : { rejectUnauthorized: false },
+  ssl: sslConfig(),
 });
 await client.connect();
 try {

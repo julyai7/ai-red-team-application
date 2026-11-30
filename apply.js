@@ -40,7 +40,7 @@
 
   var current = 0;
   var busy = false;
-  var appOpened = false;
+  var sampleWin = null;    // blank tab opened on the click; sent to the July app once the save succeeds
 
   // 'loading' until we know whether the backend is reachable, then 'api' or 'preview'.
   var mode = 'loading';
@@ -141,9 +141,12 @@
     if (isQuestion(current) && !validate(current)) return;
     if (name === 'contact' && mode === 'api' && !signedIn) { startApplication(); return; }
     if (current === QUESTION_COUNT) {
-      // Open the July app inside the click/keypress itself so popup blockers allow it,
-      // then save the application in the background.
-      if (!appOpened) { window.open(SAMPLE_APP_URL, '_blank', 'noopener'); appOpened = true; }
+      // Popup blockers only allow a new tab during the click itself, so open a blank one now
+      // and send it to the July app once the application is saved. (If it is blocked, the
+      // saved screen has a link.)
+      if (!sampleWin || sampleWin.closed) {
+        try { sampleWin = window.open('about:blank', '_blank'); } catch (e) { sampleWin = null; }
+      }
       submit();
       return;
     }
@@ -329,6 +332,19 @@
     }, function (err) {
       saving = null;
       if (err.status === 401) { signedOut(); throw err; }
+      if (err.status === 409) {
+        // Submitted from another tab or browser: stop editing, show the saved screen.
+        appStatus = 'submitted';
+        setSaveState('');
+        show(idx('done'), 'fwd');
+        throw err;
+      }
+      if (err.status >= 400 && err.status < 500) {
+        // A rejected answer won't succeed on retry.
+        setSaveState('Couldn’t save this answer', true);
+        showError(err.message || 'That answer couldn’t be saved.');
+        throw err;
+      }
       setSaveState('Couldn’t save. Retrying…', true);
       saveTimer = setTimeout(function () { flush().catch(function () {}); }, 4000);
       throw err;
@@ -497,11 +513,21 @@
   fileInput.addEventListener('change', function () { setFile(fileInput.files[0]); });
   $('fileRemove').addEventListener('click', function () {
     uploadSeq++;
+    var inFlight = uploading;
     uploading = null;
     resumeFile = null; resumeInfo = null; fileInput.value = '';
     hideChip();
     setSaveState('');
     fileInput.focus();
+    if (mode !== 'api' || !signedIn) return;
+    // Wait for any upload still in flight, so the server doesn't end up keeping it.
+    Promise.resolve(inFlight).catch(function () {}).then(function () {
+      return api('DELETE', '/resume');
+    }).catch(function (err) {
+      if (err.status === 401) { signedOut(); return; }
+      console.error(err);
+      setSaveState('Couldn’t remove the file', true);
+    });
   });
   ['dragenter', 'dragover'].forEach(function (ev) {
     drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('is-over'); });
@@ -546,9 +572,20 @@
     show(idx('done'), 'fwd');
   }
 
+  function openSample() {
+    if (sampleWin && !sampleWin.closed) {
+      try { sampleWin.opener = null; sampleWin.location.href = SAMPLE_APP_URL; } catch (e) { /* the saved screen has a link */ }
+    }
+    sampleWin = null;
+  }
+  function closeSample() {
+    if (sampleWin && !sampleWin.closed) { try { sampleWin.close(); } catch (e) {} }
+    sampleWin = null;
+  }
+
   function submit() {
     // Bots fill the hidden field; let them think it worked.
-    if (f.company_website.value) { finish(); return; }
+    if (f.company_website.value) { closeSample(); finish(); return; }
     setBusy(true);
 
     if (mode !== 'api') {
@@ -556,7 +593,7 @@
         email: f.email.value.trim(),
         resume: resumeFile && { name: resumeFile.name, size: resumeFile.size }
       }));
-      setTimeout(function () { setBusy(false); finish(); }, 600);
+      setTimeout(function () { setBusy(false); openSample(); finish(); }, 600);
       return;
     }
 
@@ -564,10 +601,12 @@
       appStatus = r.application.status;
       setBusy(false);
       setSaveState('');
+      openSample();
       finish();
     }).catch(function (err) {
       setBusy(false);
       console.error(err);
+      closeSample();
       if (err.status === 401) return;
       showError(err.code === 'incomplete'
         ? 'Some answers are missing. Go back through the questions and try again.'

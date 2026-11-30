@@ -1,6 +1,23 @@
 import pg from 'pg';
 
 let pool = null;
+
+// TLS settings for the database connection.
+//   DATABASE_SSL=disable      no TLS (local Postgres)
+//   DATABASE_CA=<PEM>         verify the server certificate against this CA
+//   neither                   encrypted, but the certificate is NOT verified. Heroku
+//                             Postgres presents a certificate that public CAs don't
+//                             sign, so this is the default; set DATABASE_CA to pin it.
+let warned = false;
+export function sslConfig(env = process.env) {
+  if (env.DATABASE_SSL === 'disable') return false;
+  if (env.DATABASE_CA) return { ca: env.DATABASE_CA.replace(/\\n/g, '\n'), rejectUnauthorized: true };
+  if (!warned) {
+    warned = true;
+    console.warn('DATABASE_CA is not set: the Postgres certificate is not being verified.');
+  }
+  return { rejectUnauthorized: false };
+}
 let override = null; // tests swap in an in-memory Postgres
 
 export function isConfigured() {
@@ -11,8 +28,7 @@ function getPool() {
   if (!pool) {
     pool = new pg.Pool({
       connectionString: process.env.DATABASE_URL,
-      // Heroku Postgres requires TLS with its own certificate.
-      ssl: process.env.DATABASE_SSL === 'disable' ? false : { rejectUnauthorized: false },
+      ssl: sslConfig(),
       // Serverless functions run many small instances; keep each one's footprint tiny.
       max: 2,
       idleTimeoutMillis: 10_000,

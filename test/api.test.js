@@ -6,6 +6,9 @@ import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { useTestDb } from '../api/_lib/db.js';
 import { useFakeS3 } from '../api/_lib/s3.js';
+import { cookies, route } from '../api/_lib/http.js';
+import { sslConfig } from '../api/_lib/db.js';
+import http from 'node:http';
 
 import start from '../api/start.js';
 import application from '../api/application.js';
@@ -17,6 +20,7 @@ process.env.APP_URL = 'https://apply.example.com';
 
 let pg;
 const objects = new Map();
+let putHook = null; // lets a test act in the middle of an upload
 
 before(async () => {
   pg = new PGlite();
@@ -25,7 +29,7 @@ before(async () => {
   await pg.exec(await readFile(new URL('../db/schema.sql', import.meta.url), 'utf8'));
   useTestDb(pg);
   useFakeS3({
-    putObject: async (key, body) => { objects.set(key, body.length); },
+    putObject: async (key, body) => { objects.set(key, body.length); if (putHook) await putHook(); },
     deleteObject: async (key) => { objects.delete(key); },
   });
 });
@@ -33,7 +37,7 @@ before(async () => {
 // A tiny browser: keeps the session cookie between calls.
 function browser() {
   let cookie = '';
-  return async function call(handler, method, body, extraHeaders = {}) {
+  const call = async function call(handler, method, body, extraHeaders = {}) {
     const req = { method, headers: { host: 'apply.example.com', origin: 'https://apply.example.com', cookie, ...extraHeaders }, body };
     const headers = {};
     let resolve;
@@ -49,6 +53,8 @@ function browser() {
     if (sc) cookie = /Max-Age=0/.test(sc) ? '' : sc.split(';')[0];
     return { status: res.statusCode, body: JSON.parse(data), headers };
   };
+  call.cookie = () => cookie;
+  return call;
 }
 
 const contact = (email) => ({ email, firstName: 'Ada', lastName: 'Lovelace', phone: '+1 555 0100' });
@@ -161,4 +167,103 @@ test('uploading a new resume replaces the old one', async () => {
   assert.equal(objects.has(firstKey), false);
   const { rows } = await pg.query(`select count(*)::int as n from red_team.documents d join red_team.applications a on a.id = d.application_id where a.email = 're@example.com'`);
   assert.equal(rows[0].n, 1);
+});
+
+
+// ---------- review fixes ----------
+
+test('a malformed cookie does not break requests', async () => {
+  assert.deepEqual(cookies({ headers: { cookie: 'a=%E0%A4%A; b=ok' } }), { a: '%E0%A4%A', b: 'ok' });
+  const call = browser();
+  const r = await call(application, 'GET', undefined, { cookie: 'foo=%E0%A4%A' });
+  assert.equal(r.status, 401); // signed out, not a 500
+  assert.equal((await call(logout, 'POST', {}, { cookie: 'foo=%E0%A4%A' })).status, 200);
+});
+
+const submitted = async (email) => {
+  const call = browser();
+  await call(start, 'POST', contact(email));
+  await call(application, 'PATCH', { answers: { source: 'Reddit', work_auth: 'Yes, I am a U.S. citizen', agreed_samples_required: 'true', read_sample_steps: 'true' } });
+  await uploadResume(call);
+  assert.equal((await call(submit, 'POST', {})).status, 200);
+  return call;
+};
+
+test('nothing can change an application once it is submitted', async () => {
+  const call = await submitted('done@example.com');
+  assert.equal((await call(application, 'PATCH', { answers: { source: 'Discord' } })).status, 409);
+  assert.equal((await uploadResume(call)).status, 409);
+  assert.equal((await call(resume, 'DELETE')).status, 409);
+  assert.equal((await call(start, 'POST', { ...contact('done@example.com'), firstName: 'Changed' })).status, 200);
+  const { rows } = await pg.query(`select first_name, source from red_team.application_overview where email = 'done@example.com'`);
+  assert.equal(rows[0].first_name, 'Ada');
+  assert.equal(rows[0].source, 'Reddit');
+});
+
+test('a submit that lands mid-upload wins: the upload is rejected and its file removed', async () => {
+  const call = browser();
+  await call(start, 'POST', contact('race@example.com'));
+  await uploadResume(call);
+  const before = [...objects.keys()];
+  putHook = async () => {
+    await pg.query(`update red_team.applications set status = 'submitted', submitted_at = now() where email = 'race@example.com'`);
+  };
+  const r = await sendFile(call, 'new.pdf', 50);
+  putHook = null;
+  assert.equal(r.status, 409);
+  assert.deepEqual([...objects.keys()].sort(), before.sort()); // no orphan
+  const { rows } = await pg.query(`select resume_file_name from red_team.application_overview where email = 'race@example.com'`);
+  assert.equal(rows[0].resume_file_name, 'cv.pdf'); // the submitted application kept its resume
+});
+
+test('a resume can be removed from a draft', async () => {
+  const call = browser();
+  await call(start, 'POST', contact('rm@example.com'));
+  await uploadResume(call);
+  const key = [...objects.keys()].pop();
+  assert.equal((await call(resume, 'DELETE')).status, 200);
+  assert.equal(objects.has(key), false);
+  assert.equal((await call(application, 'GET')).body.application.resume, null);
+  assert.equal((await call(resume, 'DELETE')).status, 200); // harmless twice
+  assert.equal((await browser()(resume, 'DELETE')).status, 401);
+});
+
+test('expired sessions are cleaned up when a new one starts', async () => {
+  await pg.query(`insert into red_team.sessions (token_hash, application_id, expires_at)
+                  select 'stale', id, now() - interval '1 day' from red_team.applications limit 1`);
+  await browser()(start, 'POST', contact('fresh@example.com'));
+  const { rows } = await pg.query(`select count(*)::int as n from red_team.sessions where token_hash = 'stale'`);
+  assert.equal(rows[0].n, 0);
+});
+
+test('database TLS: verified when a CA is set, otherwise encrypted only', () => {
+  assert.equal(sslConfig({ DATABASE_SSL: 'disable' }), false);
+  assert.deepEqual(sslConfig({ DATABASE_CA: 'PEM' }), { ca: 'PEM', rejectUnauthorized: true });
+  assert.deepEqual(sslConfig({}), { rejectUnauthorized: false });
+});
+
+test('an oversized upload over real HTTP gets the friendly 413, not a dropped connection', async () => {
+  const call = browser();
+  await call(start, 'POST', contact('big@example.com'));
+  const sessionCookie = call.cookie();
+
+  const server = http.createServer((req, res) => resume(req, res));
+  await new Promise((r) => server.listen(0, r));
+  const { port } = server.address();
+  try {
+    const out = await new Promise((resolve, reject) => {
+      const req = http.request({ port, method: 'POST', headers: {
+        'content-type': 'application/octet-stream', 'x-file-name': 'cv.pdf', cookie: sessionCookie,
+        host: 'apply.example.com', origin: 'https://apply.example.com', 'transfer-encoding': 'chunked',
+      } }, (res) => { let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => resolve({ status: res.statusCode, body: d })); });
+      req.on('error', reject);
+      const chunk = Buffer.alloc(512 * 1024, 1);
+      for (let i = 0; i < 12; i++) req.write(chunk); // 6 MB, no Content-Length
+      req.end();
+    });
+    assert.equal(out.status, 413);
+    assert.match(JSON.parse(out.body).message, /4 MB or smaller/);
+  } finally {
+    server.close();
+  }
 });

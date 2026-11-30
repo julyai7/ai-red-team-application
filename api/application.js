@@ -3,7 +3,7 @@
 import { tx } from './_lib/db.js';
 import { route, HttpError } from './_lib/http.js';
 import { checkAnswer } from './_lib/questions.js';
-import { requireApplication, requireDraft } from './_lib/session.js';
+import { lockDraft, requireApplication, requireDraft } from './_lib/session.js';
 import { applicationState, saveAnswers } from './_lib/applications.js';
 
 export default route({
@@ -23,7 +23,10 @@ export default route({
       const err = checkAnswer(k, v);
       if (err) throw new HttpError(400, 'invalid_answer', err);
     }
-    await tx((db) => saveAnswers(app.id, answers, db));
+    await tx(async (db) => {
+      await lockDraft(db, app.id);
+      await saveAnswers(app.id, answers, db);
+    });
     return { ok: true };
   },
 });

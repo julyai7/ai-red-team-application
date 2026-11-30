@@ -23,9 +23,11 @@ export async function readJson(req) {
   if (!raw && typeof req.on === 'function') {
     raw = await new Promise((resolve, reject) => {
       let data = '';
+      let tooBig = false;
       req.on('data', (c) => {
+        if (tooBig) return;
         data += c;
-        if (data.length > MAX_BODY) reject(new HttpError(413, 'too_large'));
+        if (data.length > MAX_BODY) { tooBig = true; data = ''; reject(new HttpError(413, 'too_large')); }
       });
       req.on('end', () => resolve(data));
       req.on('error', reject);
@@ -44,7 +46,12 @@ export function cookies(req) {
   const out = {};
   for (const part of String(req.headers.cookie || '').split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    const raw = part.slice(i + 1).trim();
+    let value = raw;
+    // A stray % from some other app on the same domain must not break every request.
+    try { value = decodeURIComponent(raw); } catch { /* keep the raw value */ }
+    out[part.slice(0, i).trim()] = value;
   }
   return out;
 }
@@ -79,9 +86,11 @@ export async function readRaw(req, max) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let tooBig = false;
     req.on('data', (c) => {
+      if (tooBig) return; // keep draining (don't destroy the socket) so the client can still read our 413 reply
       size += c.length;
-      if (size > max) { reject(new HttpError(413, 'too_large')); req.destroy?.(); return; }
+      if (size > max) { tooBig = true; chunks.length = 0; reject(new HttpError(413, 'too_large')); return; }
       chunks.push(c);
     });
     req.on('end', () => resolve(Buffer.concat(chunks)));
