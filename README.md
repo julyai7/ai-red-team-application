@@ -25,8 +25,10 @@ https://ai-red-team-application.vercel.app.
    the same browser lands on the question they were on, with their answers filled in.
 4. **One application per person**: emails are unique. If someone enters an email that
    already has an application from a different browser, the form says so and asks them
-   to continue where they started (or email info@gojuly.ai). Nothing is shown or
-   overwritten. No emails are sent.
+   to continue where they started (or email info@gojuly.ai). Nothing is overwritten.
+   Note that this message does tell a visitor that the email has applied. Returning on
+   a different browser or after 30 days is a manual step for now: someone has to help
+   them from the database.
 5. The last step marks the application **submitted** and opens the July app for the
    three sample challenges.
 
@@ -37,7 +39,7 @@ https://ai-red-team-application.vercel.app.
 | `applications` | One row per applicant: `email` (unique), `status` (`draft` / `submitted`), `created_at`, `updated_at`, `submitted_at` |
 | `answers` | One row per answer: `application_id`, `question_key`, `answer_text`, `created_at`, `updated_at` |
 | `documents` | Files in S3: `kind` (`resume`, `transcript`, `other`), `s3_bucket`, `s3_key`, `file_name`, `content_type`, `size_bytes` |
-| `sessions` | Browser sessions (hashed tokens only) |
+| `sessions` | Browser sessions (hashed tokens only). Expired rows are purged whenever a new session starts |
 | `application_overview` (view) | One row per application with every answer as a column. The easiest thing to browse in Postico. |
 
 Question keys: `first_name`, `last_name`, `phone`, `source`, `work_auth`,
@@ -93,6 +95,12 @@ July app's bucket (`julyai-prod`) and key.
 | `S3_REGION` | `us-east-2` (default) |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | key limited to the policy above |
 | `APP_URL` | `https://ai-red-team-application.vercel.app` |
+| `DATABASE_CA` | optional: the database's CA certificate (PEM) to verify its TLS certificate |
+
+**Database TLS.** The connection is always encrypted. Without `DATABASE_CA` the server's
+certificate is not verified (Heroku Postgres uses a certificate public CAs don't sign) and
+a warning is logged. Set `DATABASE_CA` to verify it. `DATABASE_SSL=disable` turns TLS off
+for a local Postgres.
 
 Then redeploy: `vercel deploy --prod --scope july-ai`.
 

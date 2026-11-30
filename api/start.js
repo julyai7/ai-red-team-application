@@ -7,7 +7,7 @@
 import { tx } from './_lib/db.js';
 import { route, HttpError } from './_lib/http.js';
 import { checkAnswer, normalizeEmail } from './_lib/questions.js';
-import { sessionApplication, startSession } from './_lib/session.js';
+import { lockDraft, sessionApplication, startSession } from './_lib/session.js';
 import { applicationState, saveAnswers } from './_lib/applications.js';
 
 export default route({
@@ -31,7 +31,12 @@ export default route({
     // Already signed in to this application in this browser: just save.
     const current = await sessionApplication(req);
     if (current && current.email === email) {
-      if (current.status === 'draft') await tx((db) => saveAnswers(current.id, answers, db));
+      if (current.status === 'draft') {
+        await tx(async (db) => {
+          await lockDraft(db, current.id);
+          await saveAnswers(current.id, answers, db);
+        });
+      }
       return { status: 'ok', application: await applicationState(current) };
     }
 
