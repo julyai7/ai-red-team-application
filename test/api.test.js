@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { useTestDb } from '../api/_lib/db.js';
 import { useFakeS3 } from '../api/_lib/s3.js';
-import { useFakeEmail } from '../api/_lib/email.js';
+import { cleanSetting, useFakeEmail } from '../api/_lib/email.js';
 import { cookies, route } from '../api/_lib/http.js';
 import { sslConfig } from '../api/_lib/db.js';
 import http from 'node:http';
@@ -333,4 +333,16 @@ test('an oversized upload over real HTTP gets the friendly 413, not a dropped co
   } finally {
     server.close();
   }
+});
+
+test('SES settings pasted with hidden characters are cleaned before use', () => {
+  const from = 'July AI <hiring@gojuly.ai>';
+  assert.equal(cleanSetting(from), from);
+  assert.equal(cleanSetting(from + '\n'), from);
+  assert.equal(cleanSetting('\r\n' + from + '\r\n'), from);
+  assert.equal(cleanSetting('\u200b' + from + '\ufeff'), from);
+  assert.equal(cleanSetting('\u00a0' + from + '\u00a0'), from);
+  assert.equal(cleanSetting('us-east-1\n'), 'us-east-1');
+  assert.equal(cleanSetting(undefined), '');
+  assert.equal(cleanSetting('  \n '), '');
 });
