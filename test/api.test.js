@@ -138,16 +138,11 @@ test('logout ends the session', async () => {
   assert.equal((await call(application, 'GET')).status, 401);
 });
 
-test('rejects bad input, other sites, and bots', async () => {
+test('rejects bad input and other sites', async () => {
   const call = browser();
   assert.equal((await call(start, 'POST', { email: 'not-an-email', firstName: 'a', lastName: 'b' })).status, 400);
   assert.equal((await call(start, 'POST', { email: 'x@example.com', firstName: '', lastName: 'b' })).status, 400);
   assert.equal((await call(start, 'POST', contact('evil@example.com'), { origin: 'https://evil.example' })).status, 403);
-
-  const bot = await call(start, 'POST', { ...contact('bot@example.com'), company_website: 'spam' });
-  assert.equal(bot.status, 409);
-  const { rows } = await pg.query(`select count(*)::int as n from red_team.applications where email = 'bot@example.com'`);
-  assert.equal(rows[0].n, 0);
 
   await call(start, 'POST', contact('val@example.com'));
   assert.equal((await call(application, 'PATCH', { answers: { source: 'Myspace' } })).status, 400);

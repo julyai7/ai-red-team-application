@@ -403,8 +403,7 @@
       email: f.email.value.trim(),
       firstName: f.firstName.value.trim(),
       lastName: f.lastName.value.trim(),
-      phone: f.phone.value.trim(),
-      company_website: f.company_website.value
+      phone: f.phone.value.trim()
     }).then(function (r) {
       setBusy(false);
       applyState(r.application);
@@ -609,8 +608,6 @@
   }
 
   function submit() {
-    // Bots fill the hidden field; let them think it worked.
-    if (f.company_website.value) { closeSample(); finish(); return; }
     setBusy(true);
 
     if (mode !== 'api') {
