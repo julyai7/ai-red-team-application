@@ -2,8 +2,9 @@
 // Called when an applicant finishes question 1.
 //  - New email: creates their draft, signs this browser in, saves the answers.
 //  - Same browser coming back: its session cookie reopens the draft.
-//  - Email already has an application (from another browser): refused with 409, so
-//    nobody can open or overwrite someone else's application by typing their address.
+//  - Anyone else (new email, or an email that already applied from another browser):
+//    gets a fresh draft. Duplicates are allowed; the earlier application is never shown
+//    or changed, so typing someone's address doesn't open theirs.
 import { tx } from './_lib/db.js';
 import { route, HttpError } from './_lib/http.js';
 import { checkAnswer, normalizeEmail } from './_lib/questions.js';
@@ -43,7 +44,7 @@ export default route({
     const created = await tx(async (db) => {
       const { rows } = await db.query(
         `insert into red_team.applications (email) values ($1)
-         on conflict (email) do nothing returning *`,
+         on conflict do nothing returning *`, // only skips if the old unique-email index is still in place
         [email],
       );
       if (!rows[0]) return null;

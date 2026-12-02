@@ -9,7 +9,7 @@
 
 create schema if not exists red_team;
 
--- One row per applicant. The unique email is what limits people to one application.
+-- One row per application. The same email can have more than one (a new browser starts a new one).
 create table if not exists red_team.applications (
   id            uuid primary key default gen_random_uuid(),
   email         text not null check (email = lower(email) and email like '%_@_%'),
@@ -20,7 +20,9 @@ create table if not exists red_team.applications (
   constraint applications_submitted_at_matches_status
     check ((status = 'submitted') = (submitted_at is not null))
 );
-create unique index if not exists applications_email_key on red_team.applications (email);
+-- Emails used to be unique; that blocked people who came back in a different browser.
+drop index if exists red_team.applications_email_key;
+create index if not exists applications_email_idx on red_team.applications (email);
 create index if not exists applications_status_idx on red_team.applications (status, updated_at desc);
 
 -- One row per answered question. Autosave upserts on (application_id, question_key).

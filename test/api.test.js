@@ -102,7 +102,7 @@ test('full happy path: draft, autosave, resume, submit', async () => {
   assert.equal(rows[0].status, 'submitted');
 });
 
-test('one application per email; same browser picks up where it left off', async () => {
+test('same browser picks up where it left off; another browser starts a new application', async () => {
   const first = browser();
   await first(start, 'POST', contact('grace@example.com'));
   await first(application, 'PATCH', { answers: { source: 'LinkedIn' } });
@@ -113,18 +113,17 @@ test('one application per email; same browser picks up where it left off', async
   assert.equal(again.body.application.answers.source, 'LinkedIn');
   assert.equal((await first(application, 'GET')).body.application.answers.source, 'LinkedIn');
 
-  // Another browser with the same email: refused, nothing shown or overwritten.
+  // Another browser with the same email: gets its own fresh draft. The first one is
+  // neither shown nor changed.
   const other = browser();
   const s = await other(start, 'POST', { ...contact('GRACE@example.com'), firstName: 'Mallory' });
-  assert.equal(s.status, 409);
-  assert.equal(s.body.error, 'already_applied');
-  assert.equal(s.body.application, undefined);
-  assert.equal(s.headers['set-cookie'], undefined);
-  assert.equal((await other(application, 'GET')).status, 401);
-  const { rows } = await pg.query(`select o.first_name, (select count(*)::int from red_team.applications where email = 'grace@example.com') as n
-                                     from red_team.application_overview o where o.email = 'grace@example.com'`);
-  assert.equal(rows[0].n, 1);
-  assert.equal(rows[0].first_name, 'Ada');
+  assert.equal(s.status, 200);
+  assert.equal(s.body.application.answers.source, undefined);
+  assert.equal((await other(application, 'GET')).body.application.answers.first_name, 'Mallory');
+  assert.equal((await first(application, 'GET')).body.application.answers.first_name, 'Ada');
+  const { rows } = await pg.query(`select first_name from red_team.application_overview
+                                     where email = 'grace@example.com' order by created_at`);
+  assert.deepEqual(rows.map((r) => r.first_name), ['Ada', 'Mallory']);
 });
 
 test('logout ends the session', async () => {
