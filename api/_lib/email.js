@@ -8,16 +8,25 @@ import { HttpError } from './http.js';
 
 export const LINK_MINUTES = 15;
 
+// Settings pasted into a dashboard often carry a trailing newline or an invisible character,
+// and SES then rejects the address ("Local address contains control or whitespace").
+// Strip control, zero-width and other invisible characters, then trim.
+export function cleanSetting(value) {
+  return String(value ?? '')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060\ufeff]/g, '')
+    .trim();
+}
+
 let client = null;
 let fake = null; // tests
 
 function ses() {
   if (!client) {
     client = new SESv2Client({
-      region: process.env.SES_REGION || 'us-east-1',
+      region: cleanSetting(process.env.SES_REGION) || 'us-east-1',
       credentials: {
-        accessKeyId: process.env.SES_ACCESS_KEY_ID || process.env.S3_ACCESS_KEY_ID,
-        secretAccessKey: process.env.SES_SECRET_ACCESS_KEY || process.env.S3_SECRET_ACCESS_KEY,
+        accessKeyId: cleanSetting(process.env.SES_ACCESS_KEY_ID || process.env.S3_ACCESS_KEY_ID),
+        secretAccessKey: cleanSetting(process.env.SES_SECRET_ACCESS_KEY || process.env.S3_SECRET_ACCESS_KEY),
       },
     });
   }
@@ -25,7 +34,7 @@ function ses() {
 }
 
 export function emailConfigured() {
-  return Boolean(fake || process.env.SES_FROM);
+  return Boolean(fake || cleanSetting(process.env.SES_FROM));
 }
 
 export function linkEmail(url) {
@@ -42,10 +51,11 @@ export function linkEmail(url) {
 
 export async function sendEmail(to, { subject, text, html }) {
   if (fake) return fake.send(to, { subject, text, html });
-  if (!process.env.SES_FROM) throw new HttpError(503, 'email_not_configured');
+  const from = cleanSetting(process.env.SES_FROM);
+  if (!from) throw new HttpError(503, 'email_not_configured');
   await ses().send(new SendEmailCommand({
-    FromEmailAddress: process.env.SES_FROM,
-    Destination: { ToAddresses: [to] },
+    FromEmailAddress: from,
+    Destination: { ToAddresses: [cleanSetting(to)] },
     Content: {
       Simple: {
         Subject: { Data: subject, Charset: 'UTF-8' },
