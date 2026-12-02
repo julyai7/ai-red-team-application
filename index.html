@@ -263,6 +263,20 @@
               </div>
             </div>
 
+            <!-- Sign-in link sent -->
+            <div class="step intro" data-step="check" hidden>
+              <div class="done-mark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 4.5 5.5 4.25 5.5-4.25"/></svg></div>
+              <h2 class="q-title" tabindex="-1" style="margin-top:0">Check your email</h2>
+              <p id="checkMsg"></p>
+              <p class="small-note">The link works once and expires in 15 minutes. Don’t see it? Check your spam folder, or <button type="button" class="link-btn" id="resendLink">send another link</button>.</p>
+              <div class="actions" style="justify-content:flex-start">
+                <button type="button" class="btn-quiet" id="checkBack">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8H3M7.25 3.75 3 8l4.25 4.25"/></svg>
+                  Back
+                </button>
+              </div>
+            </div>
+
             <!-- Shared nav for question steps -->
             <div id="nav" hidden>
               <p class="error" id="stepError" role="alert" hidden></p>
