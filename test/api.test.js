@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { useTestDb } from '../api/_lib/db.js';
 import { useFakeS3 } from '../api/_lib/s3.js';
+import { useFakeEmail } from '../api/_lib/email.js';
 import { cookies, route } from '../api/_lib/http.js';
 import { sslConfig } from '../api/_lib/db.js';
 import http from 'node:http';
@@ -15,11 +16,14 @@ import application from '../api/application.js';
 import submit from '../api/submit.js';
 import resume from '../api/resume.js';
 import logout from '../api/auth/logout.js';
+import link from '../api/auth/link.js';
+import verify from '../api/auth/verify.js';
 
 process.env.APP_URL = 'https://apply.example.com';
 
 let pg;
 const objects = new Map();
+const sent = [];
 let putHook = null; // lets a test act in the middle of an upload
 
 before(async () => {
@@ -28,6 +32,7 @@ before(async () => {
   // Run it twice to prove it's safe to re-run.
   await pg.exec(await readFile(new URL('../db/schema.sql', import.meta.url), 'utf8'));
   useTestDb(pg);
+  useFakeEmail({ send: async (to, m) => { sent.push({ to, ...m }); } });
   useFakeS3({
     putObject: async (key, body) => { objects.set(key, body.length); if (putHook) await putHook(); },
     deleteObject: async (key) => { objects.delete(key); },
@@ -37,7 +42,7 @@ before(async () => {
 // A tiny browser: keeps the session cookie between calls.
 function browser() {
   let cookie = '';
-  const call = async function call(handler, method, body, extraHeaders = {}) {
+  return async function call(handler, method, body, extraHeaders = {}) {
     const req = { method, headers: { host: 'apply.example.com', origin: 'https://apply.example.com', cookie, ...extraHeaders }, body };
     const headers = {};
     let resolve;
@@ -53,8 +58,6 @@ function browser() {
     if (sc) cookie = /Max-Age=0/.test(sc) ? '' : sc.split(';')[0];
     return { status: res.statusCode, body: JSON.parse(data), headers };
   };
-  call.cookie = () => cookie;
-  return call;
 }
 
 const contact = (email) => ({ email, firstName: 'Ada', lastName: 'Lovelace', phone: '+1 555 0100' });
@@ -102,7 +105,7 @@ test('full happy path: draft, autosave, resume, submit', async () => {
   assert.equal(rows[0].status, 'submitted');
 });
 
-test('same browser picks up where it left off; another browser starts a new application', async () => {
+test('one application per email; same browser picks up where it left off', async () => {
   const first = browser();
   await first(start, 'POST', contact('grace@example.com'));
   await first(application, 'PATCH', { answers: { source: 'LinkedIn' } });
@@ -113,17 +116,18 @@ test('same browser picks up where it left off; another browser starts a new appl
   assert.equal(again.body.application.answers.source, 'LinkedIn');
   assert.equal((await first(application, 'GET')).body.application.answers.source, 'LinkedIn');
 
-  // Another browser with the same email: gets its own fresh draft. The first one is
-  // neither shown nor changed.
+  // Another browser with the same email: refused, nothing shown or overwritten.
   const other = browser();
   const s = await other(start, 'POST', { ...contact('GRACE@example.com'), firstName: 'Mallory' });
-  assert.equal(s.status, 200);
-  assert.equal(s.body.application.answers.source, undefined);
-  assert.equal((await other(application, 'GET')).body.application.answers.first_name, 'Mallory');
-  assert.equal((await first(application, 'GET')).body.application.answers.first_name, 'Ada');
-  const { rows } = await pg.query(`select first_name from red_team.application_overview
-                                     where email = 'grace@example.com' order by created_at`);
-  assert.deepEqual(rows.map((r) => r.first_name), ['Ada', 'Mallory']);
+  assert.equal(s.status, 409);
+  assert.equal(s.body.error, 'already_applied');
+  assert.equal(s.body.application, undefined);
+  assert.equal(s.headers['set-cookie'], undefined);
+  assert.equal((await other(application, 'GET')).status, 401);
+  const { rows } = await pg.query(`select o.first_name, (select count(*)::int from red_team.applications where email = 'grace@example.com') as n
+                                     from red_team.application_overview o where o.email = 'grace@example.com'`);
+  assert.equal(rows[0].n, 1);
+  assert.equal(rows[0].first_name, 'Ada');
 });
 
 test('logout ends the session', async () => {
@@ -227,6 +231,66 @@ test('a resume can be removed from a draft', async () => {
   assert.equal((await browser()(resume, 'DELETE')).status, 401);
 });
 
+test('returning on a new browser: emailed one-time link', async () => {
+  const first = browser();
+  await first(start, 'POST', contact('lin@example.com'));
+  await first(application, 'PATCH', { answers: { source: 'LinkedIn' } });
+
+  // Unknown emails get the same answer and no email.
+  const n = sent.length;
+  const unknown = await browser()(link, 'POST', { email: 'nobody@example.com' });
+  assert.equal(unknown.status, 200);
+  assert.deepEqual(unknown.body, { status: 'check_email' });
+  assert.equal(sent.length, n);
+  assert.equal((await browser()(link, 'POST', { email: 'nope' })).status, 400);
+
+  // Known email: same answer, one email, to that address only.
+  const other = browser();
+  const ok = await other(link, 'POST', { email: 'LIN@example.com' });
+  assert.deepEqual(ok.body, unknown.body);
+  assert.equal(sent.length, n + 1);
+  const mail = sent.at(-1);
+  assert.equal(mail.to, 'lin@example.com');
+  const token = decodeURIComponent(/\?resume=([^#\s"]+)#application/.exec(mail.text)[1]);
+  assert.match(mail.text, /^Here's your link[\s\S]*https:\/\/apply\.example\.com\/\?resume=/);
+
+  // Only the hash is stored; a wrong token does nothing.
+  const { rows } = await pg.query('select token_hash from red_team.login_tokens');
+  assert.ok(rows.every((r) => r.token_hash !== token));
+  assert.equal((await other(verify, 'POST', { token: 'wrong' })).status, 400);
+  assert.equal((await other(application, 'GET')).status, 401);
+
+  // The link signs this browser in to the draft, once.
+  const v = await other(verify, 'POST', { token });
+  assert.equal(v.status, 200);
+  assert.match(v.headers['set-cookie'], /HttpOnly/);
+  assert.equal(v.body.application.answers.source, 'LinkedIn');
+  assert.equal((await other(application, 'GET')).status, 200);
+  assert.equal((await browser()(verify, 'POST', { token })).status, 400);
+});
+
+test('sign-in links expire, and are rate limited per application', async () => {
+  const first = browser();
+  await first(start, 'POST', contact('exp@example.com'));
+  const n = sent.length;
+  await browser()(link, 'POST', { email: 'exp@example.com' });
+  const token = decodeURIComponent(/\?resume=([^#\s"]+)#/.exec(sent.at(-1).text)[1]);
+  await pg.query(`update red_team.login_tokens set expires_at = now() - interval '1 minute'`);
+  assert.equal((await browser()(verify, 'POST', { token })).status, 400);
+
+  for (let i = 0; i < 5; i++) assert.equal((await browser()(link, 'POST', { email: 'exp@example.com' })).status, 200);
+  assert.equal(sent.length - n, 3); // capped at 3 an hour, same reply every time
+});
+
+test('a returning applicant can also reopen a submitted application', async () => {
+  await submitted('sub@example.com');
+  const other = browser();
+  await other(link, 'POST', { email: 'sub@example.com' });
+  const token = decodeURIComponent(/\?resume=([^#\s"]+)#/.exec(sent.at(-1).text)[1]);
+  const v = await other(verify, 'POST', { token });
+  assert.equal(v.body.application.status, 'submitted');
+});
+
 test('expired sessions are cleaned up when a new one starts', async () => {
   await pg.query(`insert into red_team.sessions (token_hash, application_id, expires_at)
                   select 'stale', id, now() - interval '1 day' from red_team.applications limit 1`);
@@ -244,7 +308,11 @@ test('database TLS: verified when a CA is set, otherwise encrypted only', () => 
 test('an oversized upload over real HTTP gets the friendly 413, not a dropped connection', async () => {
   const call = browser();
   await call(start, 'POST', contact('big@example.com'));
-  const sessionCookie = call.cookie();
+  // Sign in through the link flow to get a session cookie for the raw HTTP request below.
+  await call(link, 'POST', { email: 'big@example.com' });
+  const token = decodeURIComponent(/\?resume=([^#\s"]+)#/.exec(sent.at(-1).text)[1]);
+  const v = await browser()(verify, 'POST', { token });
+  const sessionCookie = v.headers['set-cookie'].split(';')[0];
 
   const server = http.createServer((req, res) => resume(req, res));
   await new Promise((r) => server.listen(0, r));

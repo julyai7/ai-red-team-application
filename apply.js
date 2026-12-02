@@ -137,7 +137,7 @@
   function next() {
     if (busy) return;
     var name = stepName(current);
-    if (name === 'done') return;
+    if (name === 'check' || name === 'done') return;
     if (isQuestion(current) && !validate(current)) return;
     if (name === 'contact' && mode === 'api' && !signedIn) { startApplication(); return; }
     if (current === QUESTION_COUNT) {
@@ -266,7 +266,7 @@
       if (tag === 'A' || (tag === 'BUTTON' && t !== nextBtn)) return;
       if (tag === 'TEXTAREA' && !(e.metaKey || e.ctrlKey)) return;
       var n = stepName(current);
-      if (n === 'done') return;
+      if (n === 'done' || n === 'check') return;
       e.preventDefault();
       next();
       return;
@@ -393,7 +393,7 @@
     $('emailNote').hidden = true;
     setSaveState('');
     show(idx('contact'), 'back');
-    showError('Your session ended. Continue in the browser where you started, or email <a href="mailto:info@gojuly.ai" style="color:inherit">info@gojuly.ai</a> for help.');
+    showError('Your session ended. Enter the email you applied with and we’ll email you a link to continue.' + CONTACT_US);
   }
 
   // ---------- Starting and starting over ----------
@@ -414,7 +414,7 @@
       setBusy(false);
       if (err.status === 409) {
         setFieldError(f.email, 'An application with this email already exists.');
-        showError('Continue in the browser where you started your application, or email <a href="mailto:info@gojuly.ai" style="color:inherit">info@gojuly.ai</a> for help.');
+        showError('Already started? <button type="button" class="link-btn" id="sendLink">Email me a link to continue</button>');
         f.email.focus();
         return;
       }
@@ -422,6 +422,31 @@
       console.error(err);
     });
   }
+
+  // Emails a one-time link to the address typed in question 1. The answer is the same
+  // whether or not an application exists, so this can't be used to look people up.
+  function requestLink() {
+    var email = f.email.value.trim();
+    var msg = emailError(email);
+    setFieldError(f.email, msg);
+    if (msg) { f.email.focus(); return; }
+    setBusy(true, 'Sending…');
+    api('POST', '/auth/link', { email: email }).then(function () {
+      setBusy(false);
+      $('checkMsg').innerHTML = 'If there’s an application for <strong></strong>, we’ve sent a link to that address so you can pick up where you left off.';
+      $('checkMsg').querySelector('strong').textContent = email;
+      show(idx('check'), 'fwd');
+    }).catch(function (err) {
+      setBusy(false);
+      console.error(err);
+      showError('We couldn’t send the link. Try again in a minute.' + CONTACT_US);
+    });
+  }
+  stepError.addEventListener('click', function (e) {
+    if (e.target.id === 'sendLink') requestLink();
+  });
+  $('resendLink').addEventListener('click', requestLink);
+  $('checkBack').addEventListener('click', function () { show(idx('contact'), 'back'); });
 
   $('startOver').addEventListener('click', function () {
     api('POST', '/auth/logout', {}).catch(function () {}).then(function () {
@@ -623,15 +648,35 @@
 
   show(0, 'fwd', false);
 
+  // A link from the "continue your application" email: /?resume=<token>#application.
+  // Take the token out of the address bar right away.
+  var token = new URLSearchParams(location.search).get('resume');
+  if (token) history.replaceState(null, '', location.pathname + '#application');
+  var linkFailed = false;
+
   if (location.protocol === 'file:') {
     startPreview();
   } else {
-    api('GET', '/application').then(function (r) {
+    (token
+      ? api('POST', '/auth/verify', { token: token }).catch(function (err) {
+          if (err.status !== 400) throw err;
+          linkFailed = true;
+          return api('GET', '/application'); // maybe this browser is already signed in
+        })
+      : api('GET', '/application')
+    ).then(function (r) {
       mode = 'api';
       applyState(r.application);
-      show(resumeStep(r.application), 'fwd', false);
+      show(resumeStep(r.application), 'fwd', !!token);
     }).catch(function (err) {
-      if (err.status === 401) { mode = 'api'; return; } // new visitor
+      if (err.status === 401) {
+        mode = 'api'; // new visitor
+        if (linkFailed) {
+          show(idx('contact'), 'fwd');
+          showError('That link has expired or was already used. Enter your email below and we’ll send a new one.');
+        }
+        return;
+      }
       console.warn('Application API unavailable, running in preview mode.', err);
       startPreview();
     });

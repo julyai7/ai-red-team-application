@@ -13,8 +13,9 @@ function cookieFlags() {
 }
 
 export async function startSession(res, applicationId, db = { query }) {
-  // Housekeeping: expired sessions are of no further use.
+  // Housekeeping: expired sessions and old sign-in links are of no further use.
   await db.query('delete from red_team.sessions where expires_at < now()');
+  await db.query(`delete from red_team.login_tokens where expires_at < now() - interval '1 day'`);
   const token = newToken();
   await db.query(
     `insert into red_team.sessions (token_hash, application_id, expires_at)

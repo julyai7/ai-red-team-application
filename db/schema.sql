@@ -9,7 +9,7 @@
 
 create schema if not exists red_team;
 
--- One row per application. The same email can have more than one (a new browser starts a new one).
+-- One row per applicant. The unique email is what limits people to one application.
 create table if not exists red_team.applications (
   id            uuid primary key default gen_random_uuid(),
   email         text not null check (email = lower(email) and email like '%_@_%'),
@@ -20,9 +20,9 @@ create table if not exists red_team.applications (
   constraint applications_submitted_at_matches_status
     check ((status = 'submitted') = (submitted_at is not null))
 );
--- Emails used to be unique; that blocked people who came back in a different browser.
-drop index if exists red_team.applications_email_key;
-create index if not exists applications_email_idx on red_team.applications (email);
+-- Was briefly a plain index while duplicates were allowed; the unique one below covers lookups.
+drop index if exists red_team.applications_email_idx;
+create unique index if not exists applications_email_key on red_team.applications (email);
 create index if not exists applications_status_idx on red_team.applications (status, updated_at desc);
 
 -- One row per answered question. Autosave upserts on (application_id, question_key).
@@ -51,8 +51,15 @@ create table if not exists red_team.documents (
 create unique index if not exists documents_one_resume_per_application
   on red_team.documents (application_id) where kind = 'resume';
 
--- Removed: emailed one-time links are no longer used.
-drop table if exists red_team.login_tokens;
+-- One-time sign-in links emailed to returning applicants (only the token's hash is stored).
+create table if not exists red_team.login_tokens (
+  token_hash      text primary key,
+  application_id  uuid not null references red_team.applications (id) on delete cascade,
+  created_at      timestamptz not null default now(),
+  expires_at      timestamptz not null,
+  used_at         timestamptz
+);
+create index if not exists login_tokens_application_idx on red_team.login_tokens (application_id, created_at desc);
 
 -- Browser sessions (an HttpOnly cookie holds the token; only its hash is stored).
 create table if not exists red_team.sessions (

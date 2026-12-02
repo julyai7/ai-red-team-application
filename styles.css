@@ -387,6 +387,7 @@ a.btn { text-decoration: none; }
   color: var(--link); cursor: pointer; text-decoration: underline; text-underline-offset: 3px;
 }
 .link-btn:hover { color: var(--accent); }
+.small-note { font-size: 14.5px; color: var(--muted); }
 .field-note { margin-top: 6px; font-size: 13.5px; color: var(--muted); }
 .field-note .link-btn { font-weight: 500; }
 .input[readonly] { background: rgba(16, 19, 31, .03); color: var(--muted); }
