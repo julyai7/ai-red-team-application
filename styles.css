@@ -355,7 +355,6 @@ a.btn { text-decoration: none; }
 
 .notice { margin-top: 28px; padding: 11px 14px; border-radius: 8px; background: #fff5e0; color: #7a4b00; font-size: 13.5px; line-height: 1.5; }
 .notice[hidden] { display: none; }
-.hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 
 /* ---------- Small screens ---------- */
 
