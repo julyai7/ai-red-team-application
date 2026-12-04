@@ -12,9 +12,6 @@ import { applicationState, saveAnswers } from './_lib/applications.js';
 
 export default route({
   async POST(req, res, body) {
-    // Bots fill the hidden field. Give them the normal-looking answer and store nothing.
-    if (body.company_website) throw new HttpError(409, 'already_applied');
-
     const email = normalizeEmail(body.email);
     if (!email) throw new HttpError(400, 'invalid_email');
     const answers = {

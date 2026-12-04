@@ -134,7 +134,9 @@ vercel dev        # site + API at http://localhost:3000 (needs the env vars abov
   the `#sample_submission_activities` Slack channel.
 - The sample button opens `app.gojuly.ai/?invite_code=PGHFQGWA`, which unlocks the
   Red Team Sample Submission module.
-- A hidden honeypot field drops simple bots.
+- There is deliberately no hidden honeypot field: browser autofill filled it for real
+  applicants and showed them a false "already exists" error (or a fake "submitted").
+  Don't add one back.
 - Styles are copied from `julyai7/julyai7.github.io`
   (`web/tailwind.config.js`, `web/src/index.css`). `media/marble.jpg` and
   `favicon.svg` come from that repo too.
