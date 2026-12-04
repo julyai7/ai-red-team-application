@@ -414,7 +414,7 @@
       setBusy(false);
       if (err.status === 409) {
         setFieldError(f.email, 'An application with this email already exists.');
-        showError('Already started? <button type="button" class="link-btn" id="sendLink">Email me a link to continue</button>');
+        $('email-err').insertAdjacentHTML('beforeend', ' <button type="button" class="link-btn" id="sendLink">Click here to get an email to continue that application</button>');
         f.email.focus();
         return;
       }
@@ -442,8 +442,10 @@
       showError('We couldn’t send the link. Try again in a minute.' + CONTACT_US);
     });
   }
-  stepError.addEventListener('click', function (e) {
-    if (e.target.id === 'sendLink') requestLink();
+  [stepError, $('email-err')].forEach(function (el) {
+    el.addEventListener('click', function (e) {
+      if (e.target.id === 'sendLink') requestLink();
+    });
   });
   $('resendLink').addEventListener('click', requestLink);
   $('checkBack').addEventListener('click', function () { show(idx('contact'), 'back'); });
