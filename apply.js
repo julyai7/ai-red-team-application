@@ -6,9 +6,7 @@
   var MAX_MB = CONFIG.maxResumeMB || 10;
   var STORE_KEY = 'july-redteam-application-v1';
   var QUESTION_COUNT = 6;
-  var SAMPLE_APP_URL = 'https://app.gojuly.ai/?invite_code=PGHFQGWA';
-  var FINAL_LABEL = 'Save application & start sample submission';
-  var OUT_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5"/></svg>';
+  var FINAL_LABEL = 'Save application';
   var CONTACT_US = ' If it keeps happening, email <a href="mailto:info@gojuly.ai" style="color:inherit">info@gojuly.ai</a>.';
 
   var SOURCES = [
@@ -40,7 +38,6 @@
 
   var current = 0;
   var busy = false;
-  var sampleWin = null;    // blank tab opened on the click; sent to the July app once the save succeeds
 
   // 'loading' until we know whether the backend is reachable, then 'api' or 'preview'.
   var mode = 'loading';
@@ -121,7 +118,7 @@
   function setNextLabel() {
     var last = current === QUESTION_COUNT;
     nextLabel.textContent = last ? FINAL_LABEL : 'Continue';
-    nextDisc.innerHTML = last ? OUT_ICON : '';
+    nextDisc.innerHTML = '';
   }
 
   function setBusy(on, label) {
@@ -141,12 +138,9 @@
     if (isQuestion(current) && !validate(current)) return;
     if (name === 'contact' && mode === 'api' && !signedIn) { startApplication(); return; }
     if (current === QUESTION_COUNT) {
-      // Popup blockers only allow a new tab during the click itself, so open a blank one now
-      // and send it to the July app once the application is saved. (If it is blocked, the
-      // saved screen has a link.)
-      if (!sampleWin || sampleWin.closed) {
-        try { sampleWin = window.open('about:blank', '_blank'); } catch (e) { sampleWin = null; }
-      }
+      // Save only. The saved screen's "Complete Sample Submissions" link takes people to the
+      // July app. We don't pre-open a blank tab: in-app browsers (LinkedIn, mail apps) and
+      // some blocker extensions lose the link to it, leaving people stuck on about:blank.
       submit();
       return;
     }
@@ -598,17 +592,6 @@
     show(idx('done'), 'fwd');
   }
 
-  function openSample() {
-    if (sampleWin && !sampleWin.closed) {
-      try { sampleWin.opener = null; sampleWin.location.href = SAMPLE_APP_URL; } catch (e) { /* the saved screen has a link */ }
-    }
-    sampleWin = null;
-  }
-  function closeSample() {
-    if (sampleWin && !sampleWin.closed) { try { sampleWin.close(); } catch (e) {} }
-    sampleWin = null;
-  }
-
   function submit() {
     setBusy(true);
 
@@ -617,7 +600,7 @@
         email: f.email.value.trim(),
         resume: resumeFile && { name: resumeFile.name, size: resumeFile.size }
       }));
-      setTimeout(function () { setBusy(false); openSample(); finish(); }, 600);
+      setTimeout(function () { setBusy(false); finish(); }, 600);
       return;
     }
 
@@ -625,12 +608,10 @@
       appStatus = r.application.status;
       setBusy(false);
       setSaveState('');
-      openSample();
       finish();
     }).catch(function (err) {
       setBusy(false);
       console.error(err);
-      closeSample();
       if (err.status === 401) return;
       showError(err.code === 'incomplete'
         ? 'Some answers are missing. Go back through the questions and try again.'
